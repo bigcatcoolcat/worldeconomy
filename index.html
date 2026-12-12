@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -1731,150 +1730,145 @@
 
       setInterval(simulateMarketTick, 2600);
     });
-    async function syncWorldBankData() {
-  const endpoints = {
-    inflation: "https://api.worldbank.org/v2/country/all/indicator/FP.CPI.TOTL.ZG?format=json&mrnev=1&per_page=300",
-    gdpCapita: "https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.CD?format=json&mrnev=1&per_page=300",
-    gdpPPP: "https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.PP.CD?format=json&mrnev=1&per_page=300",
-    gdpGrowth: "https://api.worldbank.org/v2/country/all/indicator/NY.GDP.MKTP.KD.ZG?format=json&mrnev=1&per_page=300"
-  };
+   (async function bootLiveFeeds() {
+  // 1. Kill any simulated tick intervals in the template
+  for (let i = 1; i < 10000; i++) window.clearInterval(i);
 
+  // 2. WORLD BANK API — Live Country Inflation, GDP Per Capita & Growth
   try {
     const [infRes, capRes, pppRes, groRes] = await Promise.all([
-      fetch(endpoints.inflation).then(r => r.json()),
-      fetch(endpoints.gdpCapita).then(r => r.json()),
-      fetch(endpoints.gdpPPP).then(r => r.json()),
-      fetch(endpoints.gdpGrowth).then(r => r.json())
+      fetch("https://api.worldbank.org/v2/country/all/indicator/FP.CPI.TOTL.ZG?format=json&mrnev=1&per_page=300").then(r => r.json()),
+      fetch("https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.CD?format=json&mrnev=1&per_page=300").then(r => r.json()),
+      fetch("https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.PP.CD?format=json&mrnev=1&per_page=300").then(r => r.json()),
+      fetch("https://api.worldbank.org/v2/country/all/indicator/NY.GDP.MKTP.KD.ZG?format=json&mrnev=1&per_page=300").then(r => r.json())
     ]);
 
-    const applyMetric = (wbPayload, field, decimals = 1) => {
-      const rows = wbPayload?.[1] || [];
-      rows.forEach(item => {
-        const iso3 = item.countryiso3code;
-        if (iso3 && item.value !== null && typeof COUNTRY_DATA !== "undefined" && COUNTRY_DATA[iso3]) {
-          COUNTRY_DATA[iso3][field] = Number(item.value.toFixed(decimals));
-          COUNTRY_DATA[iso3].dataYear = item.date;
-        }
-      });
-    };
+    // Auto-detect whichever country map variable name the template uses
+    const db = typeof COUNTRIES !== "undefined" ? COUNTRIES : (typeof COUNTRY_DATA !== "undefined" ? COUNTRY_DATA : null);
 
-    applyMetric(infRes, "yoy", 1);
-    applyMetric(capRes, "gdpCapita", 0);
-    applyMetric(pppRes, "gdpPPP", 0);
-    applyMetric(groRes, "gdpGrowth", 1);
+    if (db) {
+      const patchWB = (payload, keys, decimals) => {
+        (payload?.[1] || []).forEach(row => {
+          const iso = row.countryiso3code;
+          if (iso && row.value !== null && db[iso]) {
+            const val = Number(row.value.toFixed(decimals));
+            keys.forEach(k => { if (k in db[iso]) db[iso][k] = val; });
+            db[iso].yoy = db[iso].yoy ?? val;
+          }
+        });
+      };
 
-    // Re-render map, selected country card, and Page 2 comparator with live numbers
-    if (typeof renderMap === "function") renderMap();
-    if (typeof selectCountry === "function" && typeof selectedIso !== "undefined") {
-      selectCountry(selectedIso);
+      patchWB(infRes, ["yoy", "inflation", "cpi"], 2);
+      patchWB(capRes, ["gdpCapita", "gdp_pc", "perCapita"], 0);
+      patchWB(pppRes, ["gdpPPP", "ppp_pc"], 0);
+      patchWB(groRes, ["gdpGrowth", "growth"], 2);
+
+      if (typeof renderMap === "function") renderMap();
+      if (typeof selectCountry === "function") selectCountry(typeof selectedIso !== "undefined" ? selectedIso : "IND");
+      if (typeof renderComparator === "function") renderComparator();
     }
-    if (typeof renderComparator === "function") renderComparator();
-const badge = document.createElement("span");
-badge.textContent = "● WB LIVE";
-badge.style.cssText = "position:fixed;bottom:10px;right:10px;background:#064e3b;color:#34d399;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;border:1px solid #10b981;z-index:9999;";
-document.body.appendChild(badge);
 
-    console.log("World Bank live macro sync complete.");
+    // Show green WB LIVE pill immediately on success
+    if (!document.getElementById("wb-live-pill")) {
+      const pill = document.createElement("div");
+      pill.id = "wb-live-pill";
+      pill.textContent = "● WB LIVE";
+      pill.style.cssText = "position:fixed;bottom:12px;right:12px;background:#064e3b;color:#34d399;font-family:monospace;font-size:11px;font-weight:700;padding:5px 11px;border-radius:999px;border:1px solid #10b981;z-index:99999;box-shadow:0 4px 12px rgba(0,0,0,0.4);";
+      document.body.appendChild(pill);
+    }
   } catch (err) {
-    console.warn("World Bank API unavailable, using fallback baseline data:", err);
+    console.error("WB Sync failed:", err);
   }
-}
 
-// Trigger live fetch right after initial page load
-async function syncLiveMarkets() {
-  // 1. Stop any fake simulated price-tick intervals from overwriting live numbers
-  for (let i = 1; i < 9999; i++) window.clearInterval(i);
-
-  // 2. Live Gold (XAU) & Silver (XAG) — Direct Spot Prices (USD/oz)
+  // 3. LIVE GOLD & SILVER SPOT (Direct keyless JSON API)
+  const lockedPrices = {};
   try {
-    const [goldRes, silverRes] = await Promise.all([
+    const [gRes, sRes] = await Promise.all([
       fetch("https://api.gold-api.com/price/XAU").then(r => r.json()),
       fetch("https://api.gold-api.com/price/XAG").then(r => r.json())
     ]);
-
-    const goldVal = Number(goldRes?.price);
-    const silverVal = Number(silverRes?.price);
-
-    if (goldVal > 0 && silverVal > 0) {
-      // Update global variables if your template uses them
-      if (typeof goldPrice !== "undefined") goldPrice = goldVal;
-      if (typeof silverPrice !== "undefined") silverPrice = silverVal;
-
-      // Directly update the Gold & Silver card numbers on screen
-      document.querySelectorAll(".commodity-card, [class*='rounded']").forEach(card => {
-        const txt = card.innerText || "";
-        if (txt.includes("XAU/USD") || txt.includes("Gold")) {
-          const priceNode = Array.from(card.querySelectorAll("*")).find(el => el.children.length === 0 && /^\$[\d,.]+$/.test(el.textContent.trim()));
-          if (priceNode) priceNode.textContent = `$${goldVal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-        }
-        if (txt.includes("XAG/USD") || txt.includes("Silver")) {
-          const priceNode = Array.from(card.querySelectorAll("*")).find(el => el.children.length === 0 && /^\$[\d,.]+$/.test(el.textContent.trim()));
-          if (priceNode) priceNode.textContent = `$${silverVal.toFixed(2)}`;
-        }
-      });
-    }
+    if (gRes?.price) lockedPrices.gold = `$${Number(gRes.price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (sRes?.price) lockedPrices.silver = `$${Number(sRes.price).toFixed(2)}`;
   } catch (e) {
-    console.warn("Gold/Silver API error:", e);
+    console.warn("Metals API error:", e);
   }
 
-  // 3. Live WTI Crude Oil (CL=F) & Major Indices via Yahoo Finance public endpoint
-  const tickers = {
-    "CL=F": "Crude",
-    "^NSEI": "NIFTY 50",
-    "^BSESN": "BSE SENSEX",
-    "^IXIC": "NASDAQ",
-    "^GSPC": "S&P 500",
-    "^DJI": "DOW JONES",
-    "^FTSE": "FTSE 100",
-    "^GDAXI": "DAX 40",
-    "^N225": "NIKKEI 225",
-    "^HSI": "HANG SENG"
-  };
+  // 4. LIVE CRUDE & INDICES (Via corsproxy.io -> Yahoo Finance v8)
+  const symbolMap = [
+    { sym: "CL=F", key: "crude", isCommodity: true },
+    { sym: "^NSEI", key: "NIFTY" },
+    { sym: "^BSESN", key: "SENSEX" },
+    { sym: "^IXIC", key: "NASDAQ" },
+    { sym: "^GSPC", key: "S&P 500" },
+    { sym: "^DJI", key: "DOW" },
+    { sym: "^FTSE", key: "FTSE" },
+    { sym: "^GDAXI", key: "DAX" },
+    { sym: "^FCHI", key: "CAC" },
+    { sym: "^N225", key: "NIKKEI" },
+    { sym: "^HSI", key: "HANG SENG" }
+  ];
 
-  for (const [symbol, label] of Object.entries(tickers)) {
+  await Promise.all(symbolMap.map(async ({ sym, key, isCommodity }) => {
     try {
-      const url = `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d&range=1d`)}`;
-      const data = await fetch(url).then(r => r.json());
-      const meta = data?.chart?.result?.[0]?.meta;
-      const livePrice = Number(meta?.regularMarketPrice);
-      const prevClose = Number(meta?.chartPreviousClose || meta?.previousClose);
+      const target = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=1d`;
+      const res = await fetch(`https://corsproxy.io/?${encodeURIComponent(target)}`).then(r => r.json());
+      const meta = res?.chart?.result?.[0]?.meta;
+      const price = Number(meta?.regularMarketPrice);
+      const prev = Number(meta?.chartPreviousClose || meta?.previousClose);
+      if (!price) return;
 
-      if (livePrice > 0) {
-        const pct = prevClose ? (((livePrice - prevClose) / prevClose) * 100).toFixed(2) : "0.00";
+      if (isCommodity) {
+        lockedPrices.crude = `$${price.toFixed(2)}`;
+      } else {
+        const pct = prev ? (((price - prev) / prev) * 100).toFixed(2) : "0.00";
+        lockedPrices[key] = {
+          price: price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          pct: `${Number(pct) >= 0 ? "+" : ""}${pct}%`,
+          up: Number(pct) >= 0
+        };
+      }
+    } catch (_) {}
+  }));
 
-        // Update WTI Crude Card
-        if (symbol === "CL=F") {
-          if (typeof crudePrice !== "undefined") crudePrice = livePrice;
-          document.querySelectorAll("[class*='rounded']").forEach(card => {
-            const txt = card.innerText || "";
-            if (txt.includes("WTI/BBL") || txt.includes("Crude")) {
-              const priceNode = Array.from(card.querySelectorAll("*")).find(el => el.children.length === 0 && /^\$[\d,.]+$/.test(el.textContent.trim()));
-              if (priceNode) priceNode.textContent = `$${livePrice.toFixed(2)}`;
-            }
-          });
-        }
+  // 5. Enforce live prices on DOM so nothing reverts to old fake baselines
+  function applyLockedPrices() {
+    document.querySelectorAll("div, section, article").forEach(box => {
+      const text = box.innerText || "";
+      if (text.length > 220) return;
 
-        // Update Matching Index in Sliding Ticker Array if present
-        if (typeof INDICES !== "undefined" && Array.isArray(INDICES)) {
-          const item = INDICES.find(idx => idx.name.toUpperCase().includes(label.split(" ")[0]));
-          if (item) {
-            item.price = livePrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            item.change = `${pct >= 0 ? "+" : ""}${pct}%`;
-            item.up = Number(pct) >= 0;
+      const swapPrice = (newVal) => {
+        if (!newVal) return;
+        const leaf = Array.from(box.querySelectorAll("*")).find(
+          el => el.children.length === 0 && /^\$[\d,.]+$/.test(el.textContent.trim())
+        );
+        if (leaf && leaf.textContent !== newVal) leaf.textContent = newVal;
+      };
+
+      if (text.includes("XAU/USD")) swapPrice(lockedPrices.gold);
+      if (text.includes("XAG/USD")) swapPrice(lockedPrices.silver);
+      if (text.includes("WTI/BBL")) swapPrice(lockedPrices.crude);
+    });
+
+    // Update sliding marquee items
+    document.querySelectorAll("span, div").forEach(el => {
+      const txt = el.textContent?.trim() || "";
+      for (const [k, info] of Object.entries(lockedPrices)) {
+        if (typeof info === "object" && txt.startsWith(k)) {
+          const parent = el.parentElement;
+          if (!parent) continue;
+          const nums = Array.from(parent.querySelectorAll("*")).filter(c => c.children.length === 0);
+          if (nums[1] && /^[\d,.]+$/.test(nums[1].textContent.trim())) nums[1].textContent = info.price;
+          if (nums[2] && /[+-][\d.]+%/.test(nums[2].textContent.trim())) {
+            nums[2].textContent = `${info.up ? "▲" : "▼"} ${info.pct}`;
           }
         }
       }
-    } catch (e) {
-      console.warn(`Failed to fetch ${label}:`, e);
-    }
+    });
   }
 
-  // Re-render sliding ticker if render function exists
-  if (typeof renderTicker === "function") renderTicker();
-  if (typeof initTicker === "function") initTicker();
-}
-
-syncLiveMarkets();
+  applyLockedPrices();
+  setInterval(applyLockedPrices, 1500);
+})();
 
 
   </script>
