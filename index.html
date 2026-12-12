@@ -1,6 +1,15 @@
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
+  <script>
+  window._realSetInterval = window.setInterval;
+  window.setInterval = function(fn, ms) {
+    // Block the template's fake price-tick timer (runs every 2000–4000ms)
+    if (ms >= 1500 && ms <= 5000 && fn.toString().includes("2741")) return null;
+    return window._realSetInterval(fn, ms);
+  };
+</script>
+
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>worldeconomy.com — Price Index Calculator & Macro Atlas</title>
