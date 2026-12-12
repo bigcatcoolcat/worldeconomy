@@ -1731,6 +1731,54 @@
 
       setInterval(simulateMarketTick, 2600);
     });
+    async function syncWorldBankData() {
+  const endpoints = {
+    inflation: "https://api.worldbank.org/v2/country/all/indicator/FP.CPI.TOTL.ZG?format=json&mrnev=1&per_page=300",
+    gdpCapita: "https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.CD?format=json&mrnev=1&per_page=300",
+    gdpPPP: "https://api.worldbank.org/v2/country/all/indicator/NY.GDP.PCAP.PP.CD?format=json&mrnev=1&per_page=300",
+    gdpGrowth: "https://api.worldbank.org/v2/country/all/indicator/NY.GDP.MKTP.KD.ZG?format=json&mrnev=1&per_page=300"
+  };
+
+  try {
+    const [infRes, capRes, pppRes, groRes] = await Promise.all([
+      fetch(endpoints.inflation).then(r => r.json()),
+      fetch(endpoints.gdpCapita).then(r => r.json()),
+      fetch(endpoints.gdpPPP).then(r => r.json()),
+      fetch(endpoints.gdpGrowth).then(r => r.json())
+    ]);
+
+    const applyMetric = (wbPayload, field, decimals = 1) => {
+      const rows = wbPayload?.[1] || [];
+      rows.forEach(item => {
+        const iso3 = item.countryiso3code;
+        if (iso3 && item.value !== null && typeof COUNTRY_DATA !== "undefined" && COUNTRY_DATA[iso3]) {
+          COUNTRY_DATA[iso3][field] = Number(item.value.toFixed(decimals));
+          COUNTRY_DATA[iso3].dataYear = item.date;
+        }
+      });
+    };
+
+    applyMetric(infRes, "yoy", 1);
+    applyMetric(capRes, "gdpCapita", 0);
+    applyMetric(pppRes, "gdpPPP", 0);
+    applyMetric(groRes, "gdpGrowth", 1);
+
+    // Re-render map, selected country card, and Page 2 comparator with live numbers
+    if (typeof renderMap === "function") renderMap();
+    if (typeof selectCountry === "function" && typeof selectedIso !== "undefined") {
+      selectCountry(selectedIso);
+    }
+    if (typeof renderComparator === "function") renderComparator();
+
+    console.log("World Bank live macro sync complete.");
+  } catch (err) {
+    console.warn("World Bank API unavailable, using fallback baseline data:", err);
+  }
+}
+
+// Trigger live fetch right after initial page load
+syncWorldBankData();
+
   </script>
 </body>
 </html>
