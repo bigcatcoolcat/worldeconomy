@@ -1869,6 +1869,21 @@
   applyLockedPrices();
   setInterval(applyLockedPrices, 1500);
 })();
+(async () => {
+  try {
+    const [g, s] = await Promise.all([
+      fetch("https://api.gold-api.com/price/XAU").then(r => r.json()),
+      fetch("https://api.gold-api.com/price/XAG").then(r => r.json())
+    ]);
+    const gStr = "$" + Number(g.price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const sStr = "$" + Number(s.price).toFixed(2);
+    setInterval(() => {
+      document.body.innerHTML = document.body.innerHTML
+        .replace(/\$2,741\.\d{2}/g, gStr)
+        .replace(/\$32\.\d{2}/g, sStr);
+    }, 1000);
+  } catch (e) { alert("Fetch error: " + e.message); }
+})();
 
 
   </script>
