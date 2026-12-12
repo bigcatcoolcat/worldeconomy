@@ -1781,45 +1781,101 @@ document.body.appendChild(badge);
 }
 
 // Trigger live fetch right after initial page load
-syncWorldBankData();
 async function syncLiveMarkets() {
-  const TD_KEY = "YOUR_TWELVEDATA_KEY";
+  // 1. Stop any fake simulated price-tick intervals from overwriting live numbers
+  for (let i = 1; i < 9999; i++) window.clearInterval(i);
 
-  // 1. Live Gold (XAU) & Silver (XAG) — Free, no API key required
+  // 2. Live Gold (XAU) & Silver (XAG) — Direct Spot Prices (USD/oz)
   try {
     const [goldRes, silverRes] = await Promise.all([
       fetch("https://api.gold-api.com/price/XAU").then(r => r.json()),
       fetch("https://api.gold-api.com/price/XAG").then(r => r.json())
     ]);
 
-    if (goldRes?.price && silverRes?.price) {
-      const goldEl = document.querySelector("#gold-price, [data-asset='gold']");
-      const silverEl = document.querySelector("#silver-price, [data-asset='silver']");
-      if (goldEl) goldEl.textContent = `$${Number(goldRes.price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      if (silverEl) silverEl.textContent = `$${Number(silverRes.price).toFixed(2)}`;
+    const goldVal = Number(goldRes?.price);
+    const silverVal = Number(silverRes?.price);
+
+    if (goldVal > 0 && silverVal > 0) {
+      // Update global variables if your template uses them
+      if (typeof goldPrice !== "undefined") goldPrice = goldVal;
+      if (typeof silverPrice !== "undefined") silverPrice = silverVal;
+
+      // Directly update the Gold & Silver card numbers on screen
+      document.querySelectorAll(".commodity-card, [class*='rounded']").forEach(card => {
+        const txt = card.innerText || "";
+        if (txt.includes("XAU/USD") || txt.includes("Gold")) {
+          const priceNode = Array.from(card.querySelectorAll("*")).find(el => el.children.length === 0 && /^\$[\d,.]+$/.test(el.textContent.trim()));
+          if (priceNode) priceNode.textContent = `$${goldVal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
+        if (txt.includes("XAG/USD") || txt.includes("Silver")) {
+          const priceNode = Array.from(card.querySelectorAll("*")).find(el => el.children.length === 0 && /^\$[\d,.]+$/.test(el.textContent.trim()));
+          if (priceNode) priceNode.textContent = `$${silverVal.toFixed(2)}`;
+        }
+      });
     }
   } catch (e) {
-    console.warn("Gold/Silver live fetch skipped:", e);
+    console.warn("Gold/Silver API error:", e);
   }
 
-  // 2. Live WTI Crude Oil & Global Indices (fetched once on page load to stay well under 800 calls/day)
-  if (TD_KEY && TD_KEY !== "fb15a444772a47f8bae2f6a6a582eeb6") {
-    try {
-      const symbols = "WTI/USD,IXIC,SPX,DJI,FTSE,GDAXI,FCHI,N225,HSI,NSEI,BSESN";
-      const res = await fetch(`https://api.twelvedata.com/quote?symbol=${symbols}&apikey=${TD_KEY}`).then(r => r.json());
+  // 3. Live WTI Crude Oil (CL=F) & Major Indices via Yahoo Finance public endpoint
+  const tickers = {
+    "CL=F": "Crude",
+    "^NSEI": "NIFTY 50",
+    "^BSESN": "BSE SENSEX",
+    "^IXIC": "NASDAQ",
+    "^GSPC": "S&P 500",
+    "^DJI": "DOW JONES",
+    "^FTSE": "FTSE 100",
+    "^GDAXI": "DAX 40",
+    "^N225": "NIKKEI 225",
+    "^HSI": "HANG SENG"
+  };
 
-      if (res["WTI/USD"]?.close) {
-        const oilEl = document.querySelector("#crude-price, [data-asset='crude']");
-        if (oilEl) oilEl.textContent = `$${Number(res["WTI/USD"].close).toFixed(2)}`;
+  for (const [symbol, label] of Object.entries(tickers)) {
+    try {
+      const url = `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d&range=1d`)}`;
+      const data = await fetch(url).then(r => r.json());
+      const meta = data?.chart?.result?.[0]?.meta;
+      const livePrice = Number(meta?.regularMarketPrice);
+      const prevClose = Number(meta?.chartPreviousClose || meta?.previousClose);
+
+      if (livePrice > 0) {
+        const pct = prevClose ? (((livePrice - prevClose) / prevClose) * 100).toFixed(2) : "0.00";
+
+        // Update WTI Crude Card
+        if (symbol === "CL=F") {
+          if (typeof crudePrice !== "undefined") crudePrice = livePrice;
+          document.querySelectorAll("[class*='rounded']").forEach(card => {
+            const txt = card.innerText || "";
+            if (txt.includes("WTI/BBL") || txt.includes("Crude")) {
+              const priceNode = Array.from(card.querySelectorAll("*")).find(el => el.children.length === 0 && /^\$[\d,.]+$/.test(el.textContent.trim()));
+              if (priceNode) priceNode.textContent = `$${livePrice.toFixed(2)}`;
+            }
+          });
+        }
+
+        // Update Matching Index in Sliding Ticker Array if present
+        if (typeof INDICES !== "undefined" && Array.isArray(INDICES)) {
+          const item = INDICES.find(idx => idx.name.toUpperCase().includes(label.split(" ")[0]));
+          if (item) {
+            item.price = livePrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            item.change = `${pct >= 0 ? "+" : ""}${pct}%`;
+            item.up = Number(pct) >= 0;
+          }
+        }
       }
-      console.log("Live market quotes synced:", res);
     } catch (e) {
-      console.warn("Twelve Data live fetch skipped:", e);
+      console.warn(`Failed to fetch ${label}:`, e);
     }
   }
+
+  // Re-render sliding ticker if render function exists
+  if (typeof renderTicker === "function") renderTicker();
+  if (typeof initTicker === "function") initTicker();
 }
 
 syncLiveMarkets();
+
 
   </script>
 </body>
