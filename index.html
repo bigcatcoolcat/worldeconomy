@@ -1782,6 +1782,44 @@ document.body.appendChild(badge);
 
 // Trigger live fetch right after initial page load
 syncWorldBankData();
+async function syncLiveMarkets() {
+  const TD_KEY = "YOUR_TWELVEDATA_KEY";
+
+  // 1. Live Gold (XAU) & Silver (XAG) — Free, no API key required
+  try {
+    const [goldRes, silverRes] = await Promise.all([
+      fetch("https://api.gold-api.com/price/XAU").then(r => r.json()),
+      fetch("https://api.gold-api.com/price/XAG").then(r => r.json())
+    ]);
+
+    if (goldRes?.price && silverRes?.price) {
+      const goldEl = document.querySelector("#gold-price, [data-asset='gold']");
+      const silverEl = document.querySelector("#silver-price, [data-asset='silver']");
+      if (goldEl) goldEl.textContent = `$${Number(goldRes.price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      if (silverEl) silverEl.textContent = `$${Number(silverRes.price).toFixed(2)}`;
+    }
+  } catch (e) {
+    console.warn("Gold/Silver live fetch skipped:", e);
+  }
+
+  // 2. Live WTI Crude Oil & Global Indices (fetched once on page load to stay well under 800 calls/day)
+  if (TD_KEY && TD_KEY !== "fb15a444772a47f8bae2f6a6a582eeb6") {
+    try {
+      const symbols = "WTI/USD,IXIC,SPX,DJI,FTSE,GDAXI,FCHI,N225,HSI,NSEI,BSESN";
+      const res = await fetch(`https://api.twelvedata.com/quote?symbol=${symbols}&apikey=${TD_KEY}`).then(r => r.json());
+
+      if (res["WTI/USD"]?.close) {
+        const oilEl = document.querySelector("#crude-price, [data-asset='crude']");
+        if (oilEl) oilEl.textContent = `$${Number(res["WTI/USD"].close).toFixed(2)}`;
+      }
+      console.log("Live market quotes synced:", res);
+    } catch (e) {
+      console.warn("Twelve Data live fetch skipped:", e);
+    }
+  }
+}
+
+syncLiveMarkets();
 
   </script>
 </body>
